@@ -1,26 +1,29 @@
-# Spreadsheet Ranked Count
+# Spreadsheet Invoice-Payment Audit
 
 [![make.fun](https://make.fun/badge/u-jackxyz72-one-spreadsheet-formula-that-saves-an-hour-9432c684.svg)](https://make.fun/bounty/u-jackxyz72-one-spreadsheet-formula-that-saves-an-hour-9432c684)
 [![rank](https://make.fun/badge/u-jackxyz72-one-spreadsheet-formula-that-saves-an-hour-9432c684/rangga-jakti/spreadsheet-ranked-count/rank.svg)](https://make.fun/bounty/u-jackxyz72-one-spreadsheet-formula-that-saves-an-hour-9432c684/leaderboard)
 [![reward](https://make.fun/badge/u-jackxyz72-one-spreadsheet-formula-that-saves-an-hour-9432c684/rangga-jakti/spreadsheet-ranked-count/reward.svg)](https://make.fun/bounty/u-jackxyz72-one-spreadsheet-formula-that-saves-an-hour-9432c684)
 
-One Google Sheets formula that turns a messy list of names into a ranked
-count table. Names sit in A2:A with stray spaces, mixed case, duplicates
-and blank rows. Paste the formula in C2 and it spills Name and Count
-columns sorted by count descending, ties A to Z, updating live as new
-rows arrive.
+One Google Sheets formula that audits invoices against payments in a
+single spill. Invoices sit in A ID, B Billed and payments in D Ref,
+E Paid. Paste the formula in G1 and it spills ID, Billed, Paid, Diff
+and Status for every ID on either side, sorted by shortfall so the
+money still owed reads first.
 
-The cleaning happens inside the formula: PROPER and TRIM fold Ana,
-" ana " and ANA into one person before counting, blanks drop out, and
-SUMPRODUCT counts each unique name against the cleaned array. That one
-spill replaces helper columns, manual deduping, dragged count formulas,
-sorting, and rebuilding a pivot table on dirty data, where a pivot alone
-would count the three Ana spellings as three people.
+The audit happens inside the formula: TRIM and UPPER merge ID variants
+that differ only in case or stray spaces, UNIQUE over both ID lists
+keeps payments with no invoice instead of dropping them, MMULT sums
+billed and paid per ID so split payments add up, and ROUND to cents
+keeps 0.1+0.2 matching 0.3. Each row is labelled UNPAID, UNDERPAID,
+MATCHED, OVERPAID or ORPHAN. That one live spill replaces VLOOKUP in
+both directions, pivot sums of split payments, orphan hunting and
+shortfall sorting at month-end, and it updates as new rows land.
 
-The entry text carries a worked example (Ana 3, Budi 2, Citra 1, Dedi 1,
-with the tie proving the A to Z break) and a five-item checklist: spill
-blocking and circular placement, header rows, PROPER mangling names like
-McDonald, non-breaking spaces pasted from the web, and semicolon locales.
+The entry text carries a worked example proving all five statuses in
+five rows (including the split payment and the cent-drift match) and a
+five-item checklist: spill blocking, text amounts counting as 0 via
+N(), numeric 001 versus text 001, header rows turning into fake
+orphans, and semicolon locales.
 
 ## Run
 
