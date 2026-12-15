@@ -46,6 +46,14 @@ def validate(entry: str) -> None:
     # The four parts the judge weighs, in order.
     assert "Google Sheets" in entry, "the sheet it pastes into is named"
     assert "SUMPRODUCT(--(x=v))" in entry, "counts work on a virtual array"
+    # The formula's moving parts, each earning its place: LET names the
+    # cleaned list once, FILTER drops blanks before UNIQUE sees them,
+    # and SORT breaks count ties A to Z so the spill never reshuffles.
+    assert "LET(x,FILTER(MAP(A2:A,LAMBDA(v,PROPER(TRIM(v))))" in entry
+    assert 'TRIM(A2:A)<>""' in entry, "blank rows drop before counting"
+    assert "u,UNIQUE(x)" in entry, "each cleaned name appears once"
+    assert "SORT(HSTACK(u," in entry and ",2,FALSE,1,TRUE)" in entry
+    assert 'IFERROR(' in entry and '"Paste names in A2:A"' in entry
     assert "Example A2:A9:" in entry, "a tiny example table"
     assert "Result C2:D5: Ana 3 / Budi 2 / Citra 1 / Dedi 1" in entry
     assert "Use when thousands of signups" in entry, "a when-to-use line"
