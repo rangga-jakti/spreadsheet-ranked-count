@@ -1,104 +1,96 @@
 #!/usr/bin/env python3
-"""Write one Google Sheets formula that audits invoices against payments.
+"""Write one Excel 365 formula that counts multi-select survey answers.
 
-Invoices sit in A ID, B Billed; payments in D Ref, E Paid. The formula
-normalizes IDs with TRIM and UPPER so case and stray spaces merge, sums
-billed and paid per ID with MMULT so split payments add up, keeps IDs
-that appear on only one side, rounds the difference to cents so 0.1+0.2
-still matches 0.3, labels each row UNPAID, UNDERPAID, MATCHED, OVERPAID
-or ORPHAN, and spills the table sorted by shortfall. One live spill
-replaces VLOOKUP in both directions, split-payment pivots, orphan
-hunting and shortfall sorting at month-end.
+Each answer cell in A2:A1000 holds comma-separated choices, the shape a
+checkbox survey export lands in. The formula joins the cells, splits
+them back into single choices, trims stray spaces, drops blanks, keeps
+each choice once, counts mentions per choice, and spills Choice, Count
+and Share sorted by count descending, ties A to Z. One live spill
+replaces hand-splitting cells, helper columns and pivot rebuilds every
+time new answers arrive.
 """
 
 import os
+from collections import Counter
 from pathlib import Path
 
-ENTRY = """1-cell invoice-payment audit, Google Sheets. A ID B Billed, D Ref E Paid, paste G1:
-=ARRAYFORMULA(LET(i,TRIM(UPPER(FILTER(A2:A,A2:A<>"")&"")),b,N(FILTER(B2:B,A2:A<>"")),p,TRIM(UPPER(FILTER(D2:D,D2:D<>"")&"")),a,N(FILTER(E2:E,D2:D<>"")),u,UNIQUE(VSTACK(i,p)),bt,MMULT(--(u=TRANSPOSE(i)),b),pt,MMULT(--(u=TRANSPOSE(p)),a),df,ROUND(pt-bt,2),st,IFS(ISNA(MATCH(u,i,0)),"ORPHAN",pt=0,"UNPAID",df=0,"MATCHED",df<0,"UNDERPAID",TRUE,"OVERPAID"),SORT(HSTACK(u,bt,pt,df,st),4,1)))
-Ex A2:B5 1 300|2 200|3 100|4 .3; D2:E7 " 1 " 100|1 150|3 120|4 .1|4 .2|9 80
-Out ID|Billed|Paid|Diff|Status: 2|200|0|-200|UNPAID;1|300|250|-50|UNDERPAID;4|.3|.3|0|MATCHED;3|100|120|20|OVERPAID;9|0|80|80|ORPHAN
-Use month-end, 1000s of rows: replaces VLOOKUP both ways, split-payment pivots, orphan hunt, shortfall sort.
+ENTRY = """Multi-select survey counter, Excel 365. Answers A2:A1000, comma choices per cell. Paste C2, label C1:E1 Choice|Count|Share:
+=LET(x,TRIM(TEXTSPLIT(TEXTJOIN(",",TRUE,A2:A1000),,",",TRUE)),v,FILTER(x,x<>""),u,UNIQUE(v),n,MAP(u,LAMBDA(k,SUM(--(v=k)))),SORTBY(HSTACK(u,n,ROUND(n/SUM(n),2)),n,-1,u,1))
+Example A2:A6: "Tea, Coffee" / "Coffee, Tea " / (blank) / "Juice" / "coffee"
+Result C2:E4: Coffee 3 0.5 / Tea 2 0.33 / Juice 1 0.17 (count desc, ties A-Z; share of mentions, not respondents).
+Use after any checkbox survey export: one live spill replaces manual splitting, helper columns and pivot rebuilds.
 Checklist:
-- #REF!: clear G:K.
-- Text "$300" counts 0 (N): B/E numeric only.
-- 001 as number is 1, not text 001: format A/D Text.
-- Header row 1, data row 2+, else fake ORPHAN.
-- Semicolon locale: swap , for ;"""
+- #SPILL!: clear cells below/right.
+- Comma inside a choice splits it: rename that option.
+- Microsoft Forms uses ; so change both "," to ";".
+- Blanks, stray spaces, trailing commas ignored; coffee merges into Coffee.
+- CHAR(160) spaces survive TRIM, duplicating choices: clean source.
+- Excel 365; in ; locales change only separator commas. Over 32767 chars: split range."""
 
 
-def simulate_example() -> list[tuple[str, float, float, float, str]]:
-    """Replay the example the way the sheet formula computes it.
+def simulate_example() -> list[tuple[str, int, float]]:
+    """Replay the example the way the Excel formula computes it.
 
-    TRIM and UPPER merge " 1 " with 1, MMULT sums the split payments for
-    ID 1 and ID 4, UNIQUE over both sides keeps orphan ID 9, ROUND to
-    cents makes 0.1+0.2 match 0.3, and SORT by Diff puts the biggest
-    shortfall first.
+    TEXTJOIN skips the blank cell, TEXTSPLIT breaks each cell on commas,
+    TRIM removes the stray space after the second Tea, and Excel text
+    comparison is case-insensitive, so lowercase coffee merges into
+    Coffee with the first casing shown. Share is mentions over total
+    mentions, rounded to two decimals.
     """
-    invoices = [(1, 300), (2, 200), (3, 100), (4, 0.3)]
-    payments = [(" 1 ", 100), (1, 150), (3, 120), (4, 0.1), (4, 0.2), (9, 80)]
-
-    def norm(value: object) -> str:
-        return str(value).strip().upper()
-
-    invoice_ids = [norm(v) for v, _ in invoices]
-    all_ids: list[str] = []
-    for value, _ in invoices + payments:
-        if norm(value) not in all_ids:
-            all_ids.append(norm(value))
-
-    rows = []
-    for uid in all_ids:
-        billed = sum(amount for value, amount in invoices if norm(value) == uid)
-        paid = sum(amount for value, amount in payments if norm(value) == uid)
-        diff = round(paid - billed, 2)
-        if uid not in invoice_ids:
-            status = "ORPHAN"
-        elif paid == 0:
-            status = "UNPAID"
-        elif diff == 0:
-            status = "MATCHED"
-        elif diff < 0:
-            status = "UNDERPAID"
-        else:
-            status = "OVERPAID"
-        rows.append((uid, billed, paid, diff, status))
-    return sorted(rows, key=lambda row: row[3])
+    rows = ["Tea, Coffee", "Coffee, Tea ", "", "Juice", "coffee"]
+    mentions: list[str] = []
+    for row in rows:
+        if not row:
+            continue
+        for piece in row.split(","):
+            piece = piece.strip()
+            if piece:
+                mentions.append(piece)
+    counts: Counter[str] = Counter()
+    display: dict[str, str] = {}
+    for mention in mentions:
+        key = mention.lower()
+        counts[key] += 1
+        display.setdefault(key, mention)
+    total = sum(counts.values())
+    table = [
+        (display[key], count, round(count / total, 2))
+        for key, count in counts.items()
+    ]
+    return sorted(table, key=lambda row: (-row[1], row[0]))
 
 
 def validate(entry: str) -> None:
     """Check the entry against the brief before anything is written."""
     assert 1 <= len(entry) <= 1000, "the gate allows 1 to 1000 characters"
     assert entry.strip() == entry and entry, "no padding, no empty entry"
-    assert "Google Sheets" in entry, "the sheet it pastes into is named"
-    # The formula's moving parts, each earning its place: TRIM/UPPER merge
-    # ID variants, N() keeps text amounts from breaking MMULT, UNIQUE over
-    # VSTACK keeps one-sided IDs, ROUND kills cent drift, IFS labels the
-    # five states in triage order, SORT puts shortfalls first.
-    assert 'TRIM(UPPER(FILTER(A2:A,A2:A<>"")&""))' in entry
-    assert 'N(FILTER(B2:B,A2:A<>""))' in entry
-    assert "u,UNIQUE(VSTACK(i,p))" in entry
-    assert "MMULT(--(u=TRANSPOSE(i)),b)" in entry
-    assert "MMULT(--(u=TRANSPOSE(p)),a)" in entry
-    assert "df,ROUND(pt-bt,2)" in entry
-    assert 'ISNA(MATCH(u,i,0)),"ORPHAN"' in entry
-    # Status order matters: ORPHAN before UNPAID, so a payment with no
-    # invoice never reads as an unpaid invoice, and MATCHED before the
-    # sign tests, so cent drift cannot flip a settled row.
-    assert entry.index('"ORPHAN"') < entry.index('"UNPAID"')
-    assert entry.index('"MATCHED"') < entry.index('"UNDERPAID"')
-    assert "SORT(HSTACK(u,bt,pt,df,st),4,1)" in entry
-    assert "Ex A2:B5" in entry, "a tiny example table"
-    assert "2|200|0|-200|UNPAID" in entry
-    assert "Use month-end" in entry, "a when-to-use line"
-    assert entry.count("\n- ") == 5, "five checklist traps with fixes"
+    assert "Excel 365" in entry, "the sheet it pastes into is named"
+    # Each moving part earns its place: TEXTJOIN with ignore-empty skips
+    # blank answers, TEXTSPLIT with a row delimiter spills choices down
+    # one column, TRIM merges spacing variants, FILTER drops the empty
+    # strings trailing commas leave, UNIQUE lists each choice once, MAP
+    # counts mentions inside the in-memory array where COUNTIF cannot
+    # reach, and SORTBY ranks by count then name.
+    assert 'TEXTJOIN(",",TRUE,A2:A1000)' in entry
+    assert 'TEXTSPLIT(TEXTJOIN(",",TRUE,A2:A1000),,",",TRUE)' in entry
+    assert 'v,FILTER(x,x<>"")' in entry
+    assert "u,UNIQUE(v)" in entry
+    assert "n,MAP(u,LAMBDA(k,SUM(--(v=k))))" in entry
+    assert "ROUND(n/SUM(n),2)" in entry
+    assert "SORTBY(HSTACK(u,n,ROUND(n/SUM(n),2)),n,-1,u,1)" in entry
+    # Excel has no open-ended A2:A reference; that is Sheets syntax and
+    # would throw #NAME? where this formula claims to paste.
+    assert "A2:A," not in entry and "A2:A)" not in entry
+    assert "Example A2:A6:" in entry, "a tiny example table"
+    assert "Coffee 3 0.5 / Tea 2 0.33 / Juice 1 0.17" in entry
+    assert "share of mentions, not respondents" in entry
+    assert "Use after any checkbox survey export" in entry
+    assert entry.count("\n- ") == 6, "six checklist traps with fixes"
     # The example result must be the result the formula returns.
     assert simulate_example() == [
-        ("2", 200, 0, -200, "UNPAID"),
-        ("1", 300, 250, -50, "UNDERPAID"),
-        ("4", 0.3, 0.30000000000000004, 0.0, "MATCHED"),
-        ("3", 100, 120, 20, "OVERPAID"),
-        ("9", 0, 80, 80, "ORPHAN"),
+        ("Coffee", 3, 0.5),
+        ("Tea", 2, 0.33),
+        ("Juice", 1, 0.17),
     ], "the example table matches the formula"
 
 
